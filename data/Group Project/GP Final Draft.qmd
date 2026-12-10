@@ -5,9 +5,6 @@ author: "Aiden Byrd, Lilly Hartman, Hayden Scott"
 format:
   html:
     code-fold: true
-    format:
-  html:
-    code-fold: true
     embed-resources: true
 ---
 
@@ -34,7 +31,7 @@ We obtained historical weather observations from NOAA's National Centers for Env
 
 The station names above are taken directly from our downloaded station metadata. The original files are fixed-width text files, meaning that each field occupies a predetermined character position rather than being separated by commas. Each line represents a station, year, month and measurement type. The first four fields occupy 11, 4, 2 and 4 characters, followed by 31 eight-character groups. Each group contains a five-character daily value and three one-character flags (measurement, quality and source). This produces 128 columns when imported. Shorter months still have 31 slots, so nonexistent dates must be removed.
 
-We selected `SNOW`, which measures new snowfall in millimeters, rather than snow depth (`SNWD`). A value of -9999 indicates missing data; zero is a valid recorded value. Trace snowfall recorded as zero is not counted as measurable snow in our analysis.
+We selected "snow", which measures new snowfall in millimeters, rather than snow depth (SNWD). A value of -9999 indicates missing data; zero is a valid recorded value. Trace snowfall recorded as zero is not counted as measurable snow in our analysis.
 
 ## Lexington Data
 
@@ -184,6 +181,10 @@ louisville |>
   head(10)
 
 nrow(louisville)
+```
+
+```         
+Compare first snowfall date
 ```
 
 ```{r}
@@ -878,7 +879,7 @@ first_snow |>
 ```
 
 ```{r}
-{r}
+
 # Compare first snowfall dates
 ggplot(first_snow,
        aes(x = city,
