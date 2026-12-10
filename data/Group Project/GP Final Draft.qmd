@@ -1,0 +1,922 @@
+---
+title: "What Does a Normal Kentucky Winter Look Like?"
+subtitle: "A comparative snowfall analysis, 1995–2025"
+author: "Aiden Byrd, Lilly Hartman, Hayden Scott"
+format:
+  html:
+    code-fold: true
+    format:
+  html:
+    code-fold: true
+    embed-resources: true
+---
+
+## Executive summary
+
+A typical November–March winter in Lexington and Louisville produces approximately 11–13 inches of snowfall and 11–12 days with measurable snow. Buffalo and Minneapolis receive substantially more snowfall, but the Kentucky stations have greater year-to-year variability relative to their own averages. Lexington's coefficient of variation is 0.66, compared with 0.31 in Buffalo. The Kentucky stations also typically record their first measurable snowfall about a month later than the northern stations. These findings describe historical observations, not a forecast.
+
+## Introduction and research question
+
+Winter weather affects transportation, infrastructure, local businesses and daily life. In Kentucky, some winters bring several significant snow events while others produce only a few inches. This variability makes it difficult to determine what a normal winter looks like.
+
+Our research question is: **What does a normal Kentucky winter look like, how much does snowfall vary from year to year, and how do these patterns compare with Buffalo and Minneapolis?** We examine accumulation, frequency, timing and relative variability using daily observations from 1995 through 2025, covering 30 November–March winters ending in 1996–2025. We use Lexington and Louisville as Kentucky examples rather than treating them as representative of every location in the state.
+
+## Data sources and collection
+
+We obtained historical weather observations from NOAA's National Centers for Environmental Information (NCEI), specifically the Global Historical Climatology Network-Daily (GHCN-Daily). Our archived inputs consist of four station files and two metadata files. The station inventory identifies available measurement types and their first and last years; it does not guarantee that every date within those years is present.
+
+| City | NOAA station name | Station ID and original file |
+|------------------------|------------------------|------------------------|
+| Lexington | LEXINGTON BLUEGRASS AP | [USW00093820](https://www.ncei.noaa.gov/pub/data/ghcn/daily/all/USW00093820.dly) |
+| Louisville | LOUISVILLE INTL AP | [USW00093821](https://www.ncei.noaa.gov/pub/data/ghcn/daily/all/USW00093821.dly) |
+| Buffalo | BUFFALO | [USW00014733](https://www.ncei.noaa.gov/pub/data/ghcn/daily/all/USW00014733.dly) |
+| Minneapolis | MINNEAPOLIS-ST PAUL INTL AP | [USW00014922](https://www.ncei.noaa.gov/pub/data/ghcn/daily/all/USW00014922.dly) |
+
+The station names above are taken directly from our downloaded station metadata. The original files are fixed-width text files, meaning that each field occupies a predetermined character position rather than being separated by commas. Each line represents a station, year, month and measurement type. The first four fields occupy 11, 4, 2 and 4 characters, followed by 31 eight-character groups. Each group contains a five-character daily value and three one-character flags (measurement, quality and source). This produces 128 columns when imported. Shorter months still have 31 slots, so nonexistent dates must be removed.
+
+We selected `SNOW`, which measures new snowfall in millimeters, rather than snow depth (`SNWD`). A value of -9999 indicates missing data; zero is a valid recorded value. Trace snowfall recorded as zero is not counted as measurable snow in our analysis.
+
+## Lexington Data
+
+```{r}
+library(tidyverse)
+
+
+#Import Lexington weather data
+lexington <- read_fwf("Raw GP/Lex KY.dly",
+                      fwf_widths(
+                        c(11, 4, 2, 4, rep(c(5, 1, 1, 1), 31)),
+                        col_names = NULL),
+                      col_types = cols(.default = col_character()),
+                      show_col_types = FALSE)
+
+glimpse(lexington)
+```
+
+```{r}
+
+#Rename main columns
+lexington <- lexington |>
+  rename(
+    station_id = X1,
+    year = X2,
+    month = X3,
+    measurement = X4) |>
+  mutate(
+    year = as.numeric(year)) |>
+  filter(
+    measurement == "SNOW",
+    year >= 1995,
+    year <= 2025)
+
+#Look at the snowfall records
+lexington |>
+  select(station_id, year, month, measurement) |>
+  head(10)
+
+nrow(lexington)
+```
+
+```{r}
+
+#Keep the daily snowfall value columns
+lexington_daily <- lexington |>
+  select(
+    station_id, year, month,
+    all_of(paste0("X", 5 + 4 * (0:30))))
+
+#Rename the daily columns
+lexington_daily <- lexington_daily |>
+  rename_with(~ paste0("day_", 1:31),
+              starts_with("X"))
+
+#Turn daily columns into rows
+lexington_daily <- lexington_daily |>
+  pivot_longer(
+    cols = starts_with("day_"),
+    names_to = "day",
+    values_to = "snowfall_mm") |>
+  mutate(
+    day = as.numeric(str_remove(day, "day_")),
+    snowfall_mm = as.numeric(snowfall_mm),
+    snowfall_mm = na_if(snowfall_mm, -9999),
+    date = as.Date(paste(year, month, day, sep = "-")),
+    snowfall_inches = snowfall_mm / 25.4) |>
+  filter(!is.na(date)) |>
+  select(station_id, date, snowfall_inches)
+
+head(lexington_daily, 10)
+
+#Daily observations
+nrow(lexington_daily)
+
+```
+
+```{r}
+#Check for duplicates
+lexington_daily |>
+  count(station_id, date) |>
+  filter(n > 1)
+
+#Check for missing snowfall values
+lexington_daily |>
+  summarise(
+    total_days = n(),
+    missing_snowfall = sum(is.na(snowfall_inches)),
+    missing_percent = mean(is.na(snowfall_inches)) * 100)
+
+#Check for negative snowfall amounts
+lexington_daily |>
+  filter(snowfall_inches < 0)
+
+#Check the date range
+lexington_daily |>
+  summarise(
+    first_date = min(date),
+    last_date = max(date))
+```
+
+```{r}
+#Check NOAA's snowfall quality flags
+lexington |>
+  select(all_of(paste0("X", 7 + 4 * (0:30)))) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "day",
+    values_to = "quality_flag") |>
+  count(quality_flag)
+```
+
+## Louisville
+
+Louisville uses the same layout and cleaning steps. Its original records contain 48 missing values and two quality flags, which we address below.
+
+```{r}
+#Import Louisville weather data
+louisville <- read_fwf(
+  "Raw GP/LOU KY.dly",
+  fwf_widths(
+    c(11, 4, 2, 4, rep(c(5, 1, 1, 1), 31)),
+    col_names = NULL),
+  col_types = cols(.default = col_character()),
+  show_col_types = FALSE)
+
+glimpse(louisville)
+```
+
+```{r}
+#Keep Lou snowfall records from 1995-2025
+louisville <- louisville |>
+  rename(
+    station_id = X1,
+    year = X2,
+    month = X3,
+    measurement = X4) |>
+  mutate(
+    year = as.numeric(year)) |>
+  filter(
+    measurement == "SNOW",
+    year >= 1995,
+    year <= 2025)
+
+louisville |>
+  select(station_id, year, month, measurement) |>
+  head(10)
+
+nrow(louisville)
+```
+
+```{r}
+#Select daily snowfall columns
+louisville_daily <- louisville |>
+  select(
+    station_id, year, month,
+    all_of(paste0("X", 5 + 4 * (0:30)))) |>
+  rename_with(~ paste0("day_", 1:31),
+              starts_with("X"))
+
+#Turn daily columns into rows
+louisville_daily <- louisville_daily |>
+  pivot_longer(
+    cols = starts_with("day_"),
+    names_to = "day",
+    values_to = "snowfall_mm") |>
+  mutate(
+    day = as.numeric(str_remove(day, "day_")),
+    snowfall_mm = as.numeric(snowfall_mm),
+    snowfall_mm = na_if(snowfall_mm, -9999),
+    date = as.Date(paste(year, month, day, sep = "-")),
+    snowfall_inches = snowfall_mm / 25.4) |>
+  filter(!is.na(date)) |>
+  select(station_id, date, snowfall_inches)
+
+head(louisville_daily, 10)
+
+nrow(louisville_daily)
+```
+
+```{r}
+#Duplicate station/date records
+louisville_daily |>
+  count(station_id, date) |>
+  filter(n > 1)
+
+#Missing snowfall observations
+louisville_daily |>
+  summarise(
+    total_days = n(),
+    missing_snowfall = sum(is.na(snowfall_inches)),
+    missing_percent = mean(is.na(snowfall_inches)) * 100)
+
+#Check for negative snowfall
+louisville_daily |>
+  filter(snowfall_inches < 0)
+
+```
+
+```{r}
+#Check for missing dates
+louisville_daily |>
+  summarise(
+    missing_dates = sum(is.na(date)),
+    first_date = min(date),
+    last_date = max(date))
+
+#Check NOAA snowfall quality flags
+louisville |>
+  select(all_of(paste0("X", 7 + 4 * (0:30)))) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "day",
+    values_to = "quality_flag") |>
+  count(quality_flag)
+
+#Check missing snowfall values
+louisville_daily |>
+  summarise(
+    missing_snowfall = sum(is.na(snowfall_inches)))
+
+#Louisville Flags
+louisville |>
+  select(station_id, year, month, all_of(paste0("X", 7 + 4 * (0:30)))) |>
+  pivot_longer(starts_with("X"), names_to = "col", values_to = "quality_flag") |>
+  filter(!is.na(quality_flag) & quality_flag != "")
+```
+
+## Buffalo
+
+Buffalo provides a northern comparison. Its original daily records contain 13 missing snowfall values.
+
+```{r}
+#Import Buffalo weather data
+buffalo <- read_fwf(
+  "Raw GP/Buff NY.dly",
+  fwf_widths(
+    c(11, 4, 2, 4, rep(c(5, 1, 1, 1), 31)),
+    col_names = NULL),
+  col_types = cols(.default = col_character()),
+  show_col_types = FALSE)
+
+glimpse(buffalo)
+```
+
+```{r}
+#Keep Buffalo snowfall records from 1995-2025
+buffalo <- buffalo |>
+  rename(
+    station_id = X1,
+    year = X2,
+    month = X3,
+    measurement = X4) |>
+  mutate(
+    year = as.numeric(year)) |>
+  filter(
+    measurement == "SNOW",
+    year >= 1995,
+    year <= 2025)
+
+buffalo |>
+  select(station_id, year, month, measurement) |>
+  head(10)
+
+nrow(buffalo)
+```
+
+```{r}
+#Select the daily snowfall columns
+buffalo_daily <- buffalo |>
+  select(
+    station_id, year, month,
+    all_of(paste0("X", 5 + 4 * (0:30)))) |>
+  rename_with(~ paste0("day_", 1:31),
+              starts_with("X"))
+
+#Turn daily columns into rows
+buffalo_daily <- buffalo_daily |>
+  pivot_longer(
+    cols = starts_with("day_"),
+    names_to = "day",
+    values_to = "snowfall_mm") |>
+  mutate(
+    day = as.numeric(str_remove(day, "day_")),
+    snowfall_mm = as.numeric(snowfall_mm),
+    snowfall_mm = na_if(snowfall_mm, -9999),
+    date = as.Date(paste(year, month, day, sep = "-")),
+    snowfall_inches = snowfall_mm / 25.4) |>
+  filter(!is.na(date)) |>
+  select(station_id, date, snowfall_inches)
+
+head(buffalo_daily, 10)
+
+nrow(buffalo_daily)
+```
+
+```{r}
+#Check duplicates
+buffalo_daily |>
+  count(station_id, date) |>
+  filter(n > 1)
+
+#Check missing values
+buffalo_daily |>
+  summarise(
+    total_days = n(),
+    missing_snowfall = sum(is.na(snowfall_inches)),
+    missing_percent = mean(is.na(snowfall_inches)) * 100)
+
+#Check negative snowfall
+buffalo_daily |>
+  filter(snowfall_inches < 0)
+
+#Check date range
+buffalo_daily |>
+  summarise(
+    first_date = min(date),
+    last_date = max(date))
+
+
+#Check quality flags
+buffalo |>
+  select(all_of(paste0("X", 7 + 4 * (0:30)))) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "day",
+    values_to = "quality_flag") |>
+  count(quality_flag)
+```
+
+## Minneapolis
+
+Minneapolis illustrates why checking NA values alone is insufficient: entire dates can be absent even when existing rows contain no missing values.
+
+```{r}
+#Import Minneapolis weather data
+minneapolis <- read_fwf(
+  "Raw GP/Minneapolis, MN.dly",
+  fwf_widths(
+    c(11, 4, 2, 4, rep(c(5, 1, 1, 1), 31)),
+    col_names = NULL),
+  col_types = cols(.default = col_character()),
+  show_col_types = FALSE)
+
+glimpse(minneapolis)
+```
+
+```{r}
+#Keep Minneapolis snowfall records from 1995-2025
+minneapolis <- minneapolis |>
+  rename(
+    station_id = X1,
+    year = X2,
+    month = X3,
+    measurement = X4) |>
+  mutate(
+    year = as.numeric(year)) |>
+  filter(
+    measurement == "SNOW",
+    year >= 1995,
+    year <= 2025)
+
+#View snowfall records
+minneapolis |>
+  select(station_id, year, month, measurement) |>
+  head(10)
+
+nrow(minneapolis)
+```
+
+```{r}
+#Select the daily snowfall columns
+minneapolis_daily <- minneapolis |>
+  select(
+    station_id, year, month,
+    all_of(paste0("X", 5 + 4 * (0:30)))) |>
+  rename_with(
+    ~ paste0("day_", 1:31),
+    starts_with("X"))
+
+#Turn daily columns into rows
+minneapolis_daily <- minneapolis_daily |>
+  pivot_longer(
+    cols = starts_with("day_"),
+    names_to = "day",
+    values_to = "snowfall_mm") |>
+  mutate(
+    day = as.numeric(str_remove(day, "day_")),
+    snowfall_mm = as.numeric(snowfall_mm),
+    snowfall_mm = na_if(snowfall_mm, -9999),
+    date = as.Date(paste(year, month, day, sep = "-")),
+    snowfall_inches = snowfall_mm / 25.4) |>
+  filter(!is.na(date)) |>
+  select(station_id, date, snowfall_inches)
+
+head(minneapolis_daily, 10)
+
+nrow(minneapolis_daily)
+```
+
+```{r}
+#Check for duplicates
+minneapolis_daily |>
+  count(station_id, date) |>
+  filter(n > 1)
+
+#Check missing snowfall values
+minneapolis_daily |>
+  summarise(
+    total_days = n(),
+    missing_snowfall = sum(is.na(snowfall_inches)),
+    missing_percent = mean(is.na(snowfall_inches)) * 100)
+
+#Check for negative snowfall values
+minneapolis_daily |>
+  filter(snowfall_inches < 0)
+
+#Check date range
+minneapolis_daily |>
+  summarise(
+    first_date = min(date),
+    last_date = max(date))
+
+
+#Check NOAA quality flags
+minneapolis |>
+  select(all_of(paste0("X", 7 + 4 * (0:30)))) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "day",
+    values_to = "quality_flag") |>
+  count(quality_flag)
+
+minneapolis_daily |>
+  complete(station_id, date = seq(as.Date("1995-01-01"), as.Date("2025-12-31"), by = "day"))
+
+```
+
+Two Louisville observations carry quality flag I (January 5, 2002 and January 29, 2004). We retain their dates but mark their snowfall values as missing.
+
+```{r}
+louisville_daily <- louisville_daily |>
+  mutate(snowfall_inches = if_else(
+    date %in% as.Date(c("2002-01-05", "2004-01-29")),
+    NA_real_, snowfall_inches))
+```
+
+## Combining the cities
+
+The four daily tables share the same columns, so bind_rows() stacks them into one dataset. Station IDs are then translated into city names.
+
+```{r}
+#Combine the four snowfall datasets
+snowfall_daily <- bind_rows(
+  lexington_daily,
+  louisville_daily,
+  buffalo_daily,
+  minneapolis_daily)
+
+glimpse(snowfall_daily)
+
+nrow(snowfall_daily)
+```
+
+```{r}
+#Add city names to our dataset
+snowfall_daily <- snowfall_daily |>
+  mutate(
+    city = case_when(
+      station_id == "USW00093820" ~ "Lexington",
+      station_id == "USW00093821" ~ "Louisville",
+      station_id == "USW00014733" ~ "Buffalo",
+      station_id == "USW00014922" ~ "Minneapolis")) |>
+  select(city, date, snowfall_inches)
+
+snowfall_daily |>
+  count(city)
+
+head(snowfall_daily, 10)
+```
+
+```{r}
+#Check for duplicates
+snowfall_daily |>
+  count(city, date) |>
+  filter(n > 1)
+
+#Check missing snowfall observations by city
+snowfall_daily |>
+  group_by(city) |>
+  summarise(
+    total_days = n(),
+    missing_days = sum(is.na(snowfall_inches)))
+```
+
+The preceding checks count missing values in existing rows. We now complete the date grid to identify absent dates as well.
+
+```{r}
+snowfall_daily <- snowfall_daily |>
+  mutate(row_present = TRUE) |>
+  tidyr::complete(city, date = seq(as.Date("1995-01-01"),
+                                   as.Date("2025-12-31"), by = "day"))
+
+snowfall_daily |>
+  group_by(city) |>
+  summarise(total_days = n(),
+            absent_dates = sum(is.na(row_present)),
+            missing_days = sum(is.na(snowfall_inches)))
+```
+
+Before completing the date grid, the four stations contained 43,711 daily rows. The full grid contains 45,292 dates across the four cities. Minneapolis has 1,338 entirely absent dates, despite having no missing values within its original rows. Louisville has 243 absent dates and 50 missing or flagged values within existing rows, for 293 missing observations in total. Buffalo has 13 missing observations and Lexington has none. Completing the grid makes these gaps explicit without treating them as zero snowfall.
+
+## Snowfall by winter
+
+We chose November–March because our main focus is Kentucky's core snowfall season and we wanted a consistent five-month comparison across all four stations. This is an analytical definition, not a claim that snow never falls outside these months. October and April snowfall, especially in the northern cities, is excluded from the seasonal totals. For first snowfall timing we instead start on September 1.
+
+A November–March winter contains 151 or 152 days. We retained winters with at least 140 valid daily observations (about 92% coverage), balancing data availability against the risk of under counting snowfall. This threshold is a practical choice rather than a formal climatologist standard—retained winters may still be incomplete.
+
+To begin answering our research question, we organized the daily observations into winter seasons rather than calendar years. We defined each winter as November through March, with December grouped with January through March of the following year. Using group_by() and summarize(), we calculated total recorded snowfall, the number of days with measurable snowfall, and the number of missing observations for each city and winter. This allows us to begin comparing how much snowfall varies between years and locations.
+
+```{r}
+#Calculate snowfall totals by winter season
+snowfall_seasons <- snowfall_daily |>
+  mutate(
+    year = lubridate::year(date),
+    month = lubridate::month(date),
+    winter_year = if_else(month >= 11, year + 1, year)) |>
+  filter(
+    month %in% c(11, 12, 1, 2, 3),
+    winter_year >= 1996,
+    winter_year <= 2025) |>
+  group_by(city, winter_year) |>
+  summarise(
+    total_snowfall = sum(snowfall_inches, na.rm = TRUE),
+    snowfall_days = sum(snowfall_inches > 0, na.rm = TRUE),
+    missing_days = sum(is.na(snowfall_inches)),
+    recorded_days = n() - missing_days,
+    .groups = "drop")
+
+head(snowfall_seasons, 10)
+```
+
+```{r}
+#Chart Colors
+
+okabe_ito <- unname(palette.colors(palette = "Okabe-Ito")[2:8])
+city_colors <- c(
+  "Lexington"   = okabe_ito[1],
+  "Louisville"  = okabe_ito[2],
+  "Minneapolis" = okabe_ito[5],
+  "Buffalo"     = okabe_ito[6]
+)
+
+#Keeping Winters with at least 140 recorded days. Getting rid of incomplete winters
+
+snowfall_clean <- snowfall_seasons |>
+  filter(recorded_days >= 140) |>
+  mutate(city = factor(city, levels = c("Buffalo", "Minneapolis", "Lexington", "Louisville")))
+
+#Summary Table
+
+city_summary <- snowfall_clean |>
+  group_by(city) |>
+  summarise(
+    complete_winters = n(),
+    avg_snow_in      = mean(total_snowfall),
+    median_snow_in   = median(total_snowfall),
+    sd_snow_in       = sd(total_snowfall),
+    min_snow_in      = min(total_snowfall),
+    max_snow_in      = max(total_snowfall),
+    avg_snow_days    = mean(snowfall_days),
+    .groups = "drop"
+  )
+city_summary
+
+#Comparing Seasonal Snowfall across cities
+
+ggplot(snowfall_clean, aes(x = city, y = total_snowfall, fill = city, color = city)) +
+  geom_boxplot(alpha = 0.25, outlier.shape = NA, width = 0.5) +
+  geom_jitter(width = 0.15, alpha = 0.75, size = 2) +
+  scale_fill_manual(values = city_colors) +
+  scale_color_manual(values = city_colors) +
+  labs(
+    title = "Kentucky Winters Average Far Less Snow Than Buffalo and Minneapolis",
+    subtitle = "Total seasonal snowfall (Nov–Mar, 1996–2025); each dot represents one complete winter",
+    x = NULL,
+    y = "Seasonal Snowfall (inches)"
+  ) +
+  theme(legend.position = "none")
+
+#Year-to-year variance
+
+city_means <- snowfall_clean |>
+  group_by(city) |>
+  summarise(mean_snow = mean(total_snowfall), .groups = "drop")
+
+ggplot(snowfall_clean, aes(x = winter_year, y = total_snowfall, fill = city)) +
+  geom_col(alpha = 0.85) +
+  geom_hline(
+    data = city_means,
+    aes(yintercept = mean_snow),
+    linetype = "dashed",
+    color = "black",
+    linewidth = 0.7
+  ) +
+  facet_wrap(~ city, scales = "free_y") +
+  scale_fill_manual(values = city_colors) +
+  labs(
+    title = "Winter Snowfall Varies Sharply From Year to Year in Every City",
+    subtitle = "Seasonal totals (1996–2025) vs. each city's 30-year average (dashed line); y-axes scaled separately",
+    x = "Winter Season (Ending Year)",
+    y = "Seasonal Snowfall (inches)"
+  ) +
+  theme(legend.position = "none")
+
+#Measureable snow days
+
+ggplot(snowfall_clean, aes(x = city, y = snowfall_days, fill = city, color = city)) +
+  geom_boxplot(alpha = 0.25, outlier.shape = NA, width = 0.5) +
+  geom_jitter(width = 0.15, alpha = 0.75, size = 2) +
+  scale_fill_manual(values = city_colors) +
+  scale_color_manual(values = city_colors) +
+  labs(
+    title = "Lexington and Louisville See Measurable Snow on Far Fewer Days per Winter",
+    subtitle = "Number of days with > 0 inches of recorded snowfall (Nov–Mar, 1996–2025)",
+    x = NULL,
+    y = "Days With Measurable Snowfall"
+  ) +
+  theme(legend.position = "none")
+```
+
+## Results and interpretation
+
+### Seasonal accumulation
+
+```{r}
+#Comparing Seasonal Snowfall across cities
+
+ggplot(snowfall_clean, aes(x = city, y = total_snowfall, fill = city, color = city)) +
+  geom_boxplot(alpha = 0.25, outlier.shape = NA, width = 0.5) +
+  geom_jitter(width = 0.15, height = 0, alpha = 0.75, size = 2) +
+  scale_fill_manual(values = city_colors) +
+  scale_color_manual(values = city_colors) +
+  labs(
+    title = "Seasonal snowfall by city",
+    subtitle = "Nov–Mar, 1996–2025; at least 140 valid days",
+    x = NULL,
+    y = "Seasonal Snowfall (inches)"
+  ) +
+  theme(legend.position = "none")
+```
+
+Buffalo averages 93.0 inches per winter and Minneapolis 46.2, compared with 14.3 in Lexington and 13.1 in Louisville. The median is 11.0 inches in Lexington and 12.8 in Louisville. Lexington’s mean is higher than its median because unusually snowy winters raise the average. We therefore use the median as our measure of a typical winter: about 11–13 inches at the Kentucky stations. Each dot represents an included winter and the line inside each box is the median.
+
+### Year-to-year variability
+
+```{r}
+#Year-to-year variance
+
+city_means <- snowfall_clean |>
+  group_by(city) |>
+  summarise(mean_snow = mean(total_snowfall), .groups = "drop")
+
+ggplot(snowfall_clean, aes(x = winter_year, y = total_snowfall, fill = city)) +
+  geom_col(alpha = 0.85) +
+  geom_hline(
+    data = city_means,
+    aes(yintercept = mean_snow),
+    linetype = "dashed",
+    color = "black",
+    linewidth = 0.7
+  ) +
+  facet_wrap(~ city, scales = "free_y") +
+  scale_fill_manual(values = city_colors) +
+  labs(
+    title = "Year-to-year snowfall variability",
+    subtitle = "Dashed lines show city averages; y-axes differ",
+    x = "Winter Season (Ending Year)",
+    y = "Seasonal Snowfall (inches)"
+  ) +
+  theme(legend.position = "none")
+
+```
+
+The separate panels make variation within each city easier to see. Lexington ranges from 3.1 to 40.1 inches and Louisville from 2.7 to 27.6 inches. The dashed lines show means of included winters, not necessarily 30 observations. Gaps indicate excluded winters rather than zero snowfall. Because the vertical scales differ, bar heights should not be compared directly across panels.
+
+### Relative variability: coefficient of variation
+
+Raw standard deviations are larger in snowier cities, so we divide the standard deviation by the mean to compare variability relative to typical accumulation. Buffalo has a CV of 0.31, Minneapolis 0.37, Louisville 0.55 and Lexington 0.66. Lexington is about 2.1 times as variable as Buffalo relative to its mean, and Louisville about 1.8 times. This supports our original intuition that Kentucky snowfall is relatively unpredictable, even though absolute fluctuations are larger in Buffalo. CV describes historical relative spread, not forecast accuracy.
+
+### Snowfall frequency
+
+```{r}
+#Measureable snow days
+
+ggplot(snowfall_clean, aes(x = city, y = snowfall_days, fill = city, color = city)) +
+  geom_boxplot(alpha = 0.25, outlier.shape = NA, width = 0.5) +
+  geom_jitter(width = 0.15, height = 0, alpha = 0.75, size = 2) +
+  scale_fill_manual(values = city_colors) +
+  scale_color_manual(values = city_colors) +
+  labs(
+    title = "Measurable snowfall days by city",
+    subtitle = "Nov–Mar; daily snowfall greater than zero",
+    x = NULL,
+    y = "Days With Measurable Snowfall"
+  ) +
+  theme(legend.position = "none")
+```
+
+Buffalo has a median of 54 measurable snowfall days per winter and Minneapolis 33, compared with 11 in Lexington and 11.5 in Louisville. Buffalo therefore records measurable snow on roughly five times as many days as Lexington. Points are jittered horizontally only, preserving their actual integer day counts.
+
+### Comparing cities over time
+
+```{r}
+# Compare winter snowfall over time
+snowfall_trends <- snowfall_clean |>
+  tidyr::complete(city, winter_year = 1996:2025)
+
+ggplot(snowfall_trends,
+       aes(x = winter_year,
+           y = total_snowfall,
+           color = city)) +
+  geom_line(linewidth = 1, na.rm = TRUE) +
+  geom_point(size = 2, na.rm = TRUE) +
+  scale_color_manual(values = city_colors) +
+  labs(
+    title = "Winter Snowfall Across Four Cities Over Time",
+    subtitle = "November-March, 1996-2025",
+    x = "Winter Season (Ending Year)",
+    y = "Total Snowfall (inches)",
+    color = "City"
+  ) +
+  theme_minimal()
+```
+
+The shared scale shows the large difference in accumulation between Buffalo and Kentucky. Buffalo peaked at 158.1 inches in 2000–01, while Lexington reached 40.1 inches in 2014–15. Lexington and Louisville often rise and fall together. The graph does not establish a statistically tested long-term trend. Missing winters are left as gaps.
+
+### Monthly snowfall patterns
+
+```{r}
+# Calculate snowfall totals by month
+monthly_snowfall <- snowfall_daily |>
+  mutate(
+    year = year(date),
+    month = month(date),
+    winter_year = if_else(month >= 11, year + 1, year)
+  ) |>
+  filter(
+    month %in% c(11, 12, 1, 2, 3),
+    winter_year >= 1996,
+    winter_year <= 2025
+  ) |>
+  group_by(city, year, month) |>
+  summarise(
+    total_snowfall = sum(snowfall_inches, na.rm = TRUE),
+    recorded_days = sum(!is.na(snowfall_inches)),
+    .groups = "drop"
+  ) |>
+  filter(
+    recorded_days == days_in_month(make_date(year, month, 1))
+  )
+
+# Calculate average snowfall for each month
+monthly_average <- monthly_snowfall |>
+  group_by(city, month) |>
+  summarise(
+    average_snowfall = mean(total_snowfall),
+    .groups = "drop"
+  ) |>
+  mutate(
+    month = factor(
+      month,
+      levels = c(11, 12, 1, 2, 3),
+      labels = c("Nov", "Dec", "Jan", "Feb", "Mar")
+    )
+  )
+
+monthly_average
+```
+
+```{r}
+# Compare average monthly snowfall
+ggplot(monthly_average,
+       aes(x = month,
+           y = average_snowfall,
+           color = city,
+           group = city)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  scale_color_manual(values = city_colors) +
+  labs(
+    title = "Average Monthly Snowfall by City",
+    subtitle = "November-March, 1996-2025",
+    x = "Month",
+    y = "Average Snowfall (inches)",
+    color = "City"
+  ) +
+  theme_minimal()
+```
+
+January is the snowiest month at both Kentucky stations: 5.44 inches in Lexington and 4.94 in Louisville. February averages 4.33 and 4.09 inches, respectively. Buffalo peaks in January at 28.25 inches, while Minneapolis peaks in December at 12.34 inches. Both Kentucky stations average less than half an inch in November. Monthly means use only fully observed months, so their sample sizes can differ from the seasonal analysis.
+
+### Timing of first snowfall
+
+We search September through March and exclude seasons with missing observations before the first positive snowfall.
+
+```{r}
+# Find the first measurable snowfall each season
+first_snow <- snowfall_daily |>
+  mutate(
+    year = year(date),
+    month = month(date),
+    winter_year = if_else(month >= 9, year + 1, year)
+  ) |>
+  filter(
+    month %in% c(9, 10, 11, 12, 1, 2, 3),
+    winter_year >= 1996,
+    winter_year <= 2025
+  ) |>
+  group_by(city, winter_year) |>
+  arrange(date, .by_group = TRUE) |>
+  mutate(missing_so_far = cumsum(is.na(snowfall_inches))) |>
+  filter(snowfall_inches > 0) |>
+  slice_min(date, n = 1, with_ties = FALSE) |>
+  filter(missing_so_far == 0) |>
+  summarise(
+    first_snowfall = min(date),
+    .groups = "drop"
+  ) |>
+  mutate(
+    season_start = make_date(winter_year - 1, 9, 1),
+    days_until_snow = as.numeric(first_snowfall - season_start)
+  )
+
+head(first_snow, 10)
+
+first_snow |>
+  group_by(city) |>
+  summarise(seasons = n(), median_days = median(days_until_snow),
+            median_date = format(as.Date("2000-09-01") + median_days, "%b %d"))
+```
+
+```{r}
+{r}
+# Compare first snowfall dates
+ggplot(first_snow,
+       aes(x = city,
+           y = days_until_snow,
+           fill = city)) +
+  geom_boxplot(alpha = 0.5, outlier.shape = NA) +
+  geom_jitter(width = 0.15, height = 0, size = 2) +
+  scale_fill_manual(values = city_colors) +
+  scale_y_continuous(
+    breaks = c(0, 30, 61, 91, 122, 153, 181),
+    labels = c("Sep 1", "Oct 1", "Nov 1",
+               "Dec 1", "Jan 1", "Feb 1", "Mar 1")
+  ) +
+  labs(
+    title = "First Recorded Measurable Snowfall by City",
+    subtitle = "Snow seasons from 1995-96 through 2024-25",
+    x = NULL,
+    y = "First Snowfall Date"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+The median first measurable snowfall occurs around November 10 in Buffalo and November 9 in Minneapolis, compared with December 9 in Lexington and December 7 in Louisville. The Kentucky boxes are wider, indicating greater variation in onset timing. The comparison uses 30 Buffalo, 30 Lexington, 28 Louisville and 26 Minneapolis seasons with reliable observations through the first positive snowfall. This supports the conclusion that Kentucky generally receives its first snow about a month later.
+
+## Limitations
+
+Our results depend on one station per city, so they cannot describe every neighborhood or all of Kentucky. Missing observations can cause underestimation of snowfall totals and frequency even in winters that meet the 140-day requirement. Missingness may not be random, and the cities do not all contribute the same winters. Our November–March definition also excludes potential fall and spring snowfall, particularly in Buffalo and Minneapolis. The first-snow analysis uses a wider September–March window and excludes uncertain onset dates, which can introduce selection bias. Finally, we measure historical snowfall, not temperature, snow depth, climate drivers or future forecast accuracy.
+
+## Conclusion
+
+A typical November–March winter at the Lexington and Louisville stations receives about 11–13 inches of snowfall and has approximately 11–12 days with measurable snow. January and February account for the majority of their average snowfall during the five-month period, and the first measurable snowfall typically occurs in early December. The median is particularly useful for Lexington because its mean of 14.3 inches is raised by unusually snowy winters.
+
+Compared with Buffalo and Minneapolis, Kentucky receives less snowfall, experiences snow on fewer days and generally sees its first snowfall later. Yet Lexington and Louisville have coefficients of variation of 0.66 and 0.55, compared with 0.31 in Buffalo and 0.37 in Minneapolis. Our central finding is therefore that Kentucky's winters are relatively mild in accumulation but less consistent relative to their own averages. This answers our original research question without claiming that historical averages can predict an individual future winter.
+
+## Sources and reproducibility
+
+- NOAA NCEI, [GHCN-Daily archive](https://www.ncei.noaa.gov/pub/data/ghcn/daily/).
+- NOAA, [GHCN-Daily format and flag documentation](https://www.ncei.noaa.gov/pub/data/ghcn/daily/readme.txt).
+- NOAA, [station metadata](https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-stations.txt) and [measurement inventory](https://www.ncei.noaa.gov/pub/data/ghcn/daily/ghcnd-inventory.txt).
+- Wickham, Çetinkaya-Rundel and Grolemund, [R for Data Science, second edition](https://r4ds.hadley.nz/).
